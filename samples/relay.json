@@ -1,0 +1,9 @@
+{
+  "revision": "relay",
+  "nodes": [0, 1, 2],
+  "checkpoints": {"P": 0, "Q": 1, "T": 2},
+  "edges": [
+    {"id": "pq", "from": 0, "to": 1, "metres": 2, "door": "E"},
+    {"id": "qt", "from": 1, "to": 2, "metres": 3}
+  ]
+}
