@@ -12,12 +12,17 @@ _ERRORS = {
     'invalid_revision': 400, 'invalid_topology': 400, 'invalid_nodes': 400,
     'invalid_checkpoints': 400, 'invalid_edge': 400, 'invalid_edge_id': 400,
     'invalid_edge_endpoint': 400, 'invalid_metres': 400, 'unknown_checkpoint': 400,
+    'invalid_stamp_halls': 400, 'invalid_stamp_position': 400,
     'unknown_revision': 404, 'unknown_endpoint': 404, 'no_route': 404,
     'unknown_card': 404, 'unknown_order': 404, 'unknown_door': 404,
     'unknown_hall': 404, 'endpoint_not_found': 404,
     'revision_conflict': 409, 'unreachable_card': 409, 'card_finished': 409,
     'checkin_out_of_order': 409, 'checkpoints_incomplete': 409, 'unsafe_close': 409,
     'request_conflict': 409, 'door_already_closed': 409, 'order_pending': 409,
+    'stamp_ticket_invalid': 409, 'stamp_binding_conflict': 409,
+    'stamp_hall_mismatch': 409, 'stamp_already_signed': 409,
+    'stamp_chain_invalid': 409, 'stamp_conflict': 409,
+    'stamp_receipts_missing': 202,
     'body_too_large': 413, 'receipt_mismatch': 502, 'receipt_pending': 503,
 }
 
@@ -39,6 +44,35 @@ def _name(value):
     if not valid_name(value):
         raise ValueError('invalid_body')
     return value
+
+
+def read_json_body(handler, required, optional=()):
+    """Read and strictly validate one JSON request body.
+
+    ``required`` keys must all be present; ``optional`` keys may be present.
+    Any other member or a non-object body is a 400 ``invalid_body``.
+    """
+    try:
+        length = int(handler.headers.get('Content-Length', '0'))
+    except ValueError as error:
+        raise ValueError('invalid_body') from error
+    if length < 0:
+        raise ValueError('invalid_body')
+    if length > _MAX_BODY:
+        raise ValueError('body_too_large')
+    raw = handler.rfile.read(length)
+    if len(raw) != length:
+        raise ValueError('invalid_body')
+    try:
+        data = json.loads(raw.decode('utf-8'), object_pairs_hook=_object,
+                          parse_constant=_invalid_constant) if raw else {}
+    except (ValueError, RecursionError) as error:
+        raise ValueError('invalid_json') from error
+    allowed = set(required) | set(optional)
+    if (not isinstance(data, dict) or set(data) - allowed
+            or not set(required) <= set(data)):
+        raise ValueError('invalid_body')
+    return data
 
 
 class VenueHTTPHandler(BaseHTTPRequestHandler):
@@ -78,26 +112,8 @@ class VenueHTTPHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _body(self, required):
-        try:
-            length = int(self.headers.get('Content-Length', '0'))
-        except ValueError as error:
-            raise ValueError('invalid_body') from error
-        if length < 0:
-            raise ValueError('invalid_body')
-        if length > _MAX_BODY:
-            raise ValueError('body_too_large')
-        raw = self.rfile.read(length)
-        if len(raw) != length:
-            raise ValueError('invalid_body')
-        try:
-            data = json.loads(raw.decode('utf-8'), object_pairs_hook=_object,
-                              parse_constant=_invalid_constant) if raw else {}
-        except (ValueError, RecursionError) as error:
-            raise ValueError('invalid_json') from error
-        if not isinstance(data, dict) or set(data) != required:
-            raise ValueError('invalid_body')
-        return data
+    def _body(self, required, optional=()):
+        return read_json_body(self, required, optional)
 
     def _get(self, parts, query):
         if len(parts) == 2 and parts[0] == 'routes':
@@ -126,11 +142,20 @@ class VenueHTTPHandler(BaseHTTPRequestHandler):
                 body = self._body({'revision', 'nodes', 'checkpoints', 'edges'})
                 return self.server.reception.publish_revision(body.pop('revision'), body)
             case ['cards']:
-                body = self._body({'revision', 'checkpoints'})
-                return self.server.reception.issue_card(_name(body['revision']), body['checkpoints'])
+                body = self._body({'revision', 'checkpoints'},
+                                  optional={'stamp_halls'})
+                revision_id = _name(body['revision'])
+                if 'stamp_halls' in body:
+                    return self.server.reception.issue_card(
+                        revision_id, body['checkpoints'], body['stamp_halls'])
+                return self.server.reception.issue_card(
+                    revision_id, body['checkpoints'])
             case ['cards', card_id, 'checkin']:
                 body = self._body({'checkpoint'})
                 return self.server.visitor.check_in(card_id, _name(body['checkpoint']))
+            case ['cards', card_id, 'stamps']:
+                body = self._body({'ticket'})
+                return self.server.visitor.receive_stamp(card_id, body['ticket'])
             case ['cards', card_id, 'finish']:
                 self._body(set())
                 return self.server.visitor.finish(card_id)

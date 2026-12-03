@@ -16,6 +16,8 @@ from routes.revisions import RevisionStore
 from routes.route_query import RouteQuery
 from routes.topology import valid_name
 from visits.card_store import CardStore
+from visits.relay import RelayService
+from visits.relay_store import RelayStore
 
 
 @dataclass
@@ -27,6 +29,7 @@ class VenueRuntime:
     reception: ReceptionDesk
     visitor: VisitorDesk
     floor: FloorService
+    relay: RelayService
 
     def http_server(self, address, *, quiet=False):
         return create_http_server(address, self.reception, self.visitor, self.floor, quiet=quiet)
@@ -80,11 +83,14 @@ def initialize_venue(root, config, *, before_hall_commit=None, before_confirmati
         revisions = RevisionStore(db)
         routes = RouteQuery(revisions)
         cards = CardStore(db)
+        relay_store = RelayStore(db)
+        relay = RelayService(cards, relay_store, directory)
         orders = OrderStore(db, before_confirmation)
-        reception = ReceptionDesk(revisions, routes, cards, directory)
-        visitor = VisitorDesk(cards)
+        reception = ReceptionDesk(revisions, routes, cards, directory, relay=relay)
+        visitor = VisitorDesk(cards, relay=relay)
         floor = FloorService(directory, routes, cards, orders)
-        return VenueRuntime(db, directory, orders, cards, reception, visitor, floor)
+        return VenueRuntime(db, directory, orders, cards, reception, visitor,
+                            floor, relay)
     except BaseException:
         db.close()
         raise

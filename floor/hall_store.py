@@ -21,6 +21,17 @@ class HallStore:
                 hall TEXT NOT NULL,
                 door_id TEXT NOT NULL UNIQUE REFERENCES doors(id)
             )''')
+            db.execute('''CREATE TABLE IF NOT EXISTS stamp_records (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                request_id TEXT NOT NULL UNIQUE,
+                card_key INTEGER NOT NULL,
+                card_id TEXT NOT NULL,
+                revision TEXT NOT NULL,
+                position INTEGER NOT NULL CHECK (position IN (2, 3)),
+                checkpoint TEXT NOT NULL,
+                prev_ticket TEXT NOT NULL,
+                ticket TEXT NOT NULL UNIQUE
+            )''')
 
     @contextmanager
     def read_connection(self):

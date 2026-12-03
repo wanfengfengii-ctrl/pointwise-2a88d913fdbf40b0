@@ -88,6 +88,35 @@ class CardStore:
                 raise ValueError('checkpoints_incomplete')
         return self.get(card.id)
 
+    def record_evidence(self, card_id: str,
+                        arrivals: tuple[tuple[int, str], ...],
+                        through: int) -> None:
+        """Materialize verified hall arrivals into the card's checkin record.
+
+        Hall receipts are the original evidence; this only projects the proven
+        prefix into ``checkins`` so the existing protection/order machinery
+        can use the known progress.  Rows are inserted idempotently and the
+        progress index never moves backwards.
+        """
+        key = int(card_id)
+        with self.db:
+            for position, checkpoint in sorted(arrivals):
+                self.db.execute('''
+                    INSERT OR IGNORE INTO checkins (card_id, position, checkpoint)
+                    VALUES (?, ?, ?)
+                ''', (key, position, checkpoint))
+            self.db.execute(
+                'UPDATE cards SET next_index = MAX(next_index, ?) WHERE id = ?',
+                (through, key))
+
     def list_unfinished(self) -> tuple[VisitCard, ...]:
         rows = self.db.execute('SELECT id FROM cards WHERE finished = 0 ORDER BY id')
         return tuple(self.get(str(card_id)) for card_id, in rows)
+
+
+def card_view(card: VisitCard) -> dict:
+    return {'id': card.id, 'revision': card.revision,
+            'checkpoints': list(card.checkpoints),
+            'checkins': list(card.checkins),
+            'next_checkpoint': card.next_checkpoint,
+            'finished': card.finished}
